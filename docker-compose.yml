@@ -1,0 +1,27 @@
+services:
+  printshop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: printshop-app:1.0.0
+    container_name: printshop-app
+    ports:
+      - "8000:8000"
+    environment:
+      # 数据与附件持久化到命名卷；如需固定 HMAC 密钥可取消下一行注释
+      PRINT_DATA_DIR: /data
+      # PRINT_SECRET: please-change-this-secret
+      PRINT_TOKEN_TTL_HOURS: "72"
+    volumes:
+      - printshop-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+volumes:
+  printshop-data:
+    name: printshop-data

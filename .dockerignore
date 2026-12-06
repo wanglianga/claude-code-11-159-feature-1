@@ -1,0 +1,25 @@
+# 版本控制 / 依赖
+.git
+.gitignore
+**/.git
+
+# Python
+backend/.venv/
+**/__pycache__/
+**/*.pyc
+backend/.pytest_cache/
+backend/tests/__pycache__/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 本地运行数据（容器内使用卷 /data；本地开发数据不进镜像）
+data/
+
+# 临时与系统文件
+**/_seed_tmp/
+**/_scenario_tmp/
+*.log
+.DS_Store
