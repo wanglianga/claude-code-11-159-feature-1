@@ -26,13 +26,20 @@ MAX_ATTACHMENT_BYTES = int(os.getenv("PRINT_MAX_ATTACHMENT_BYTES", str(20 * 1024
 
 DEFAULT_QUOTE_VALID_DAYS = 7
 
-ROLES = ("customer", "service", "prepress", "workshop")
+ROLES = ("customer", "service", "prepress", "workshop", "packing")
 ROLE_LABELS = {
     "customer": "客户",
     "service": "客服",
     "prepress": "印前",
     "workshop": "车间",
+    "packing": "装封",
 }
+
+# 个性化信件设备模拟：整作业接受后不保证单封撤销，只能停整作业并核已印范围。
+LETTER_PREP_SECONDS = 30      # 每个作业开机准备
+LETTER_PER_LETTER_SECONDS = 2  # 每封打印
+LETTER_MAX_BATCH = 20         # 合派上限
+LETTER_CANCEL_CONTEXT_SECONDS = 5  # 客户在派发开始后 5 秒内提出取消的边界场景
 
 
 def ensure_dirs() -> None:

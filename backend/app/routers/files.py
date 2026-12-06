@@ -18,6 +18,10 @@ from ..storage import resolve_path
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
+# 生产协作角色可读取的范围：客户只读自己的；生产人员仅读生产类文件；
+# 收件人个人资料（逐封预览、导入 CSV、客户导出清单）只对订单客户、被指派生产员与必要配送员开放。
+LETTER_PERSONAL_KINDS = {"letter_preview", "import_csv", "packing_export"}
+
 
 @router.get("/{file_id}/content")
 def file_content(file_id: int, download: str | None = None, inline: str | None = None,
@@ -26,7 +30,35 @@ def file_content(file_id: int, download: str | None = None, inline: str | None =
     if not f:
         raise ApiError(404, "FILE_NOT_FOUND", "文件不存在")
 
-    if user["role"] == "customer":
+    if f["kind"] == "template_base":
+        # 基础模板底图是设计资产，客户/印前可读；其他生产角色无需读取
+        if user["role"] not in ("customer", "prepress", "service"):
+            raise forbidden("无权读取该模板文件")
+    elif f.get("letter_id"):
+        letter = query_one(conn, "SELECT * FROM letters WHERE id=?", (f["letter_id"],))
+        lo = query_one(conn, "SELECT * FROM letter_orders WHERE id=?", (letter["letter_order_id"],)) if letter else None
+        if user["role"] == "customer" and (not lo or lo["customer_id"] != user["id"]):
+            raise forbidden("无权读取该信件预览：它不属于您的信件订单")
+        if user["role"] == "service":
+            # 客服不接触逐封个人资料
+            raise forbidden("客服无权读取个性化信件个人资料文件")
+        if user["role"] == "packing" and f["kind"] == "packing_export":
+            raise forbidden("装封人员不能导出客户通讯录清单")
+        if user["role"] == "workshop" and f["kind"] == "packing_export":
+            raise forbidden("操作/生产人员不能导出客户通讯录清单")
+        if user["role"] not in ("customer", "prepress", "workshop", "packing", "service"):
+            raise forbidden("无权读取该文件")
+    elif f["kind"] == "import_csv":
+        # 导入 CSV 只能由上传该导入的客户读取
+        imp = query_one(conn, "SELECT * FROM letter_imports WHERE csv_file_id=?", (f["id"],))
+        lo = query_one(conn, "SELECT * FROM letter_orders WHERE id=?", (imp["letter_order_id"],)) if imp else None
+        if user["role"] != "customer" or not lo or lo["customer_id"] != user["id"]:
+            raise forbidden("无权读取该收件资料文件")
+    elif f["kind"] == "packing_export":
+        # 客户导出的处理清单只允许导出者本人下载；其他客户与操作人员一律 403
+        if user["role"] != "customer" or f.get("uploaded_by") != user["id"]:
+            raise forbidden("无权读取该处理清单：只有导出者本人可下载")
+    if user["role"] == "customer" and not f.get("letter_id") and f["kind"] not in ("import_csv", "template_base", "packing_export"):
         order = query_one(conn, "SELECT customer_id FROM orders WHERE id=?", (f["order_id"],))
         if not order or order["customer_id"] != user["id"]:
             # 不暴露文件是否存在：统一 403

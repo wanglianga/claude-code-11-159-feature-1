@@ -25,6 +25,7 @@ USERS = [
     ("prepress", "陈印前", "prepress", None, "印前·陈默"),
     ("workshop", "赵机长", "workshop", "WS-01", "车间·赵机长（一号机台）"),
     ("workshop2", "孙岗", "workshop", "WS-02", "车间·孙岗（二号机台）"),
+    ("packing", "周装封", "packing", None, "装封·周装封（逐封扫码与地址标签核对）"),
 ]
 
 PAPERS = {
@@ -68,7 +69,7 @@ def seed_demo_data(conn=None) -> bool:
                 (username, salt, ph, display, role, station),
             )
         users = {u: query_one(conn, "SELECT * FROM users WHERE username=?", (u,)) for u in
-                 ["customer", "customer2", "service", "prepress", "workshop", "workshop2"]}
+                 ["customer", "customer2", "service", "prepress", "workshop", "workshop2", "packing"]}
         cust = users["customer"]
         cust2 = users["customer2"]
         svc = users["service"]
@@ -305,10 +306,68 @@ def seed_demo_data(conn=None) -> bool:
                                     attachments=atts("菜单"), idem_key=None, idem_fingerprint="")
         full_approve(p201, cust2, c_note="菜单内容确认")
 
+        _seed_personalized_letters(conn, cust, pp, ws, users["packing"])
+
         return True
     finally:
         if own_conn:
             conn.close()
+
+
+def _seed_personalized_letters(conn, cust, pp, ws, packer):
+    """演示个性化信件：基础已签核模板 + 100 封收件资料（含同名两条），已放行但尚未派发。
+
+    这样登录即可复现题目场景（100 封：一封一作业 3200 秒、合派 350 秒；
+    客户在 0 派发后 5 秒取消第 10 封，一封一作业可撤、合派须停批待核）。
+    """
+    from .pngutil import make_letter_template_png
+    from . import letters as letters_wf
+
+    tmp_dir = config.DATA_DIR / "_seed_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    base_path = tmp_dir / "letter-template-base.png"
+    base_bytes = make_letter_template_png(base_path)
+    fields = [
+        {"name": "姓名", "label": "收件人姓名", "box": {"x": 90, "y": 300, "w": 620, "h": 84},
+         "font_size": 42, "required": True},
+        {"name": "邮寄地址", "label": "邮寄地址", "box": {"x": 90, "y": 610, "w": 620, "h": 170},
+         "font_size": 30, "required": True},
+        {"name": "备注", "label": "个性化备注", "box": {"x": 90, "y": 820, "w": 620, "h": 110},
+         "font_size": 26, "required": False},
+        {"name": "电话", "label": "联系电话", "box": {"x": 90, "y": 960, "w": 300, "h": 50},
+         "font_size": 26, "required": False},
+        {"name": "邮编", "label": "邮政编码", "box": {"x": 430, "y": 960, "w": 240, "h": 50},
+         "font_size": 26, "required": False},
+    ]
+    tpl = letters_wf.create_template(conn, pp, title="星辉科技 致客户感谢信（基础已签核模板）",
+                                     base_bytes=base_bytes, base_name="感谢信模板-底图.png",
+                                     base_mime="image/png", fields=fields)
+    mapping = {"姓名": "姓名", "地址": "邮寄地址", "备注": "备注", "手机": "电话", "邮政编码": "邮编"}
+    lo = letters_wf.sign_template(conn, cust, tpl["id"], mapping, "星辉科技 2026 客户感谢信（100 封）")
+    rows = ["姓名,地址,备注,手机,邮政编码"]
+    for i in range(100):
+        # 第 2 行与第 11 行完全同名同地址：仍是两封不同信件、不同信件号
+        if i in (1, 10):
+            name, addr = "张伟", "上海市徐汇区衡山路 12 号 3 幢 501 室"
+            note = "同名同址的两封——务必分别装封" if i == 1 else "同名同址第二封：独立信件号"
+        else:
+            name = f"客户{i + 1:02d}"
+            addr = f"广东省深圳市南山区科技园南路 {88 + i} 号 {i % 5 + 1} 栋 {501 + i} 室"
+            note = "感谢一路同行" if i % 3 == 0 else ""
+        phone = f"01380000{i:04d}"      # 保留前导零的文本电话
+        zip_code = f"05{i:04d}"          # 保留前导零的文本邮编
+        rows.append(f'{name},{addr},{note},{phone},{zip_code}')
+    csv_bytes = ("\n".join(rows) + "\n").encode("utf-8")
+    letters_wf.import_csv(conn, cust, lo["id"], raw=csv_bytes, filename="星辉客户收件资料.csv")
+    # 客户核对逐封清单后放行；生产员核对后由车间派发（演示用默认一封一作业）
+    manifest = letters_wf.build_manifest(conn, letters_wf.get_letter_order(conn, lo["id"]))
+    letters_wf.release_letter_order(
+        conn, cust, lo["id"],
+        confirm_letter_nos=[e["letter_no"] for e in manifest["entries"]],
+        manifest_sha256=manifest["manifest_sha256"], dispatch_mode="per_letter",
+    )
+    letters_wf.prepress_check(conn, pp, lo["id"])
+    return lo["id"]
 
 
 if __name__ == "__main__":

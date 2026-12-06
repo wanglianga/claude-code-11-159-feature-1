@@ -1,5 +1,5 @@
 // 与后端序列化结构对齐的前端类型
-export type Role = 'customer' | 'service' | 'prepress' | 'workshop'
+export type Role = 'customer' | 'service' | 'prepress' | 'workshop' | 'packing'
 
 export interface User {
   id: number
@@ -280,13 +280,221 @@ export const DEMO_ACCOUNTS: Array<{ username: string; password: string; name: st
   { username: 'prepress', password: 'demo1234', name: '陈印前', role: 'prepress', color: '#0d9488' },
   { username: 'workshop', password: 'demo1234', name: '赵机长', role: 'workshop', station: 'WS-01', color: '#d97706' },
   { username: 'workshop2', password: 'demo1234', name: '孙岗', role: 'workshop', station: 'WS-02', color: '#dc2626' },
+  { username: 'packing', password: 'demo1234', name: '周装封', role: 'packing', color: '#15803d' },
 ]
+
+// ---- 个性化信件 ----
+
+export interface LetterFieldDef {
+  name: string
+  label: string
+  box: { x: number; y: number; w: number; h: number }
+  font_size: number
+  required: boolean
+}
+
+export interface LetterTemplateSignoff {
+  id: number
+  template_id: number
+  customer_id: number
+  template_hash: string
+  mapping: Record<string, string>
+  status: 'active' | 'revoked'
+  signed_at: string
+  revoked_at?: string | null
+}
+
+export interface LetterTemplate {
+  id: number
+  customer_id?: number | null
+  title: string
+  base_file_id: number
+  base_sha256: string
+  base_file: FileInfo | null
+  fields: LetterFieldDef[]
+  template_hash: string
+  status: string
+  created_at: string
+  signed: boolean
+  signoff: LetterTemplateSignoff | null
+}
+
+export interface LetterValuesField {
+  field: string
+  label: string
+  required: boolean
+  value: string
+  box?: { x: number; y: number; w: number; h: number }
+}
+
+export interface LetterCancel {
+  id: number
+  letter_id: number
+  status: string
+  outcome: string
+  reason: string
+  created_at: string
+  resolved_at?: string | null
+  resolved_note: string
+}
+
+export interface LetterJobItem {
+  position: number
+  letter_no: string
+  row_no: number
+  status: 'queued' | 'printed' | 'not_printed' | 'prior' | 'stopped'
+  stamp_index?: number | null
+  printed_at_vt?: number | null
+}
+
+export interface LetterJob {
+  id: number
+  job_no: string
+  letter_order_id: number
+  authorization_id: number
+  mode: 'per_letter' | 'batch'
+  status: 'queued' | 'accepted' | 'printing' | 'stopped' | 'rejected' | 'completed'
+  blocked_reason: string
+  printed_count: number
+  last_printed_no?: string | null
+  device_sequence: number
+  accepted_at?: string | null
+  started_at?: string | null
+  stopped_at?: string | null
+  completed_at?: string | null
+  stop_reason: string
+  items: LetterJobItem[]
+  prep_seconds: number
+  per_letter_seconds: number
+}
+
+export interface Letter {
+  id: number
+  letter_no: string
+  letter_order_id: number
+  row_no: number
+  status: string
+  frozen_reason: string
+  values: Record<string, string>
+  fields: LetterValuesField[]
+  preview_file: FileInfo | null
+  preview_sha256?: string | null
+  cancel: LetterCancel | null
+  job: { job_no: string; job_status: string; item_status: string; position: number } | null
+  created_at: string
+  updated_at: string
+}
+
+export interface LetterImport {
+  id: number
+  original_name: string
+  csv_sha256: string
+  encoding: string
+  status: 'validated' | 'rejected'
+  row_count: number
+  errors: Array<{ row: number; field?: string | null; code: string; message: string }>
+  warnings: Array<{ row: number; code: string; message: string }>
+  csv_file_id: number
+  created_at: string
+}
+
+export interface LetterAuthorization {
+  id: number
+  letter_order_id: number
+  import_id: number
+  template_id: number
+  template_hash: string
+  manifest_sha256: string
+  letter_count: number
+  status: string
+  summary: Record<string, unknown>
+  authorized_at: string
+  superseded_at?: string | null
+  superseded_reason: string
+  digests: { csv_sha256?: string; template_hash?: string; mapping_sha256?: string; letters?: Record<string, string> }
+}
+
+export interface LetterOrder {
+  id: number
+  letter_order_no: string
+  customer_id: number
+  title: string
+  template_id: number
+  template: LetterTemplate | null
+  mapping: Record<string, string>
+  status: 'importing' | 'signed' | 'released' | 'completed' | 'cancelled'
+  dispatch_mode: 'per_letter' | 'batch'
+  created_at: string
+  updated_at: string
+  released_at?: string | null
+  letter_count: number
+  signoff: LetterTemplateSignoff | null
+  active_authorization: LetterAuthorization | null
+  last_import: LetterImport | null
+  jobs: LetterJob[]
+}
+
+export interface ManifestEntryLetter {
+  letter_id: number
+  letter_no: string
+  row_no: number
+  status: string
+  fields: LetterValuesField[]
+  preview_file_id: number
+  preview_sha256: string
+  preview_ok: boolean
+  preview_url: string | null
+}
+
+export interface LetterManifest {
+  letter_order_no: string
+  import_id: number
+  template_id: number
+  template_hash: string
+  mapping: Record<string, string>
+  fields: LetterFieldDef[]
+  entries: ManifestEntryLetter[]
+  digests: { csv_sha256?: string; template_hash?: string; mapping_sha256?: string; letters?: Record<string, string> }
+  manifest_sha256: string
+  import: LetterImport
+  letter_count: number
+  previews_ok: boolean
+}
+
+export interface CostEstimate {
+  letters: number
+  per_letter: { jobs: number; prep_seconds: number; total_seconds: number }
+  batch: { jobs: number; prep_seconds: number; total_seconds: number; max_batch: number }
+  cancel_boundary: { context_seconds: number; per_letter: string; batch: string }
+}
+
+export interface LetterOrderDetail extends LetterOrder {
+  letters: Letter[]
+  cost_estimate: CostEstimate
+  cancel_context: Record<string, unknown>
+  can_dispatch: boolean
+}
+
+export interface JobQueryResult {
+  job_no: string
+  status: string
+  sequence: number
+  boundary: {
+    printed: string[]
+    last_printed_no: string | null
+    next_not_printed_no: string | null
+    boundary_confirmed: boolean
+  }
+  items: Array<{ position: number; letter_no: string; row_no: number; status: string }>
+  device: { job_no: string; status: string; printed_count: number; virtual_seconds: number; query_at: string }
+}
 
 export const ROLE_LABEL: Record<Role, string> = {
   customer: '客户',
   service: '客服',
   prepress: '印前',
   workshop: '车间',
+  packing: '装封',
 }
 
 export const ORDER_STATUS_META: Record<OrderStatus, { label: string; cls: string }> = {

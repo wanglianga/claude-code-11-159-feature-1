@@ -129,6 +129,30 @@ def todos_for_user(conn: sqlite3.Connection, user: dict[str, Any]) -> list[dict[
                     order_id=o["id"], order_no=o["order_no"], ref_id=crc["id"], ref_type="cancel_request",
                     detail=crc["reason"], created_at=crc["created_at"],
                 ))
+        # 个性化信件：待签核/待导入/待核对放行（真实清单状态派生）
+        for tpl in query_all(conn, "SELECT * FROM letter_templates WHERE customer_id=? OR customer_id IS NULL ORDER BY id DESC",
+                              (uid,)):
+            sg = query_one(conn, "SELECT * FROM letter_template_signoffs WHERE template_id=? AND status='active'", (tpl["id"],))
+            if not sg:
+                todos.append(_todo("letter_template_sign", f"信件模板待签核：{tpl['title']}",
+                                   order_id=0, order_no=f"TPL-{tpl['id']:04d}", ref_id=tpl["id"],
+                                   ref_type="letter_template", created_at=tpl["created_at"]))
+        for lo in query_all(conn, "SELECT * FROM letter_orders WHERE customer_id=? ORDER BY id DESC", (uid,)):
+            if lo["status"] in ("cancelled", "completed"):
+                continue
+            last = query_all(conn, "SELECT * FROM letter_imports WHERE letter_order_id=? ORDER BY id DESC LIMIT 1", (lo["id"],))
+            letters_n = query_one(conn, "SELECT COUNT(*) AS c FROM letters WHERE letter_order_id=?", (lo["id"],))["c"]
+            auth = query_one(conn, "SELECT id FROM letter_authorizations WHERE letter_order_id=? AND status='active'", (lo["id"],))
+            if not last or last[0]["status"] != "validated":
+                kind = "letter_import" if last and last[0]["status"] == "rejected" else "letter_import_due"
+                todos.append(_todo(kind, f"收件资料待导入/修正：{lo['letter_order_no']}",
+                                   order_id=0, order_no=lo["letter_order_no"], ref_id=lo["id"],
+                                   ref_type="letter_order", created_at=lo["updated_at"]))
+            elif not auth:
+                todos.append(_todo("letter_manifest_confirm", f"收件清单待核对放行：{lo['letter_order_no']}（{letters_n} 封）",
+                                   order_id=0, order_no=lo["letter_order_no"], ref_id=lo["id"],
+                                   ref_type="letter_order", detail="逐封核对实际字段与预览后才放行", created_at=lo["updated_at"]))
+
 
     elif role == "service":
         for o in query_all(conn, "SELECT * FROM orders WHERE status IN ('pending_quote','quoted') ORDER BY id"):
@@ -216,5 +240,27 @@ def todos_for_user(conn: sqlite3.Connection, user: dict[str, Any]) -> list[dict[
             todos.append(_todo("work_stopped", f"已停工工单 {wo['wo_no']}：{wo['stop_reason'][:40]}",
                                order_id=wo["order_id"], order_no=wo["order_no"], ref_id=wo["id"], ref_type="work_order",
                                detail=wo["stop_reason"], created_at=wo["stopped_at"]))
+
+        # 个性化信件：待派发 / 进行中作业 / 取消待核（由真实状态派生）
+        for lo in query_all(conn, "SELECT * FROM letter_orders WHERE status='released' ORDER BY id"):
+            ready = query_one(conn, "SELECT COUNT(*) AS c FROM letters WHERE letter_order_id=? AND status='ready'", (lo["id"],))
+            if ready and ready["c"] > 0:
+                todos.append(_todo("letter_dispatch_due", f"个性化信件待派发：{lo['letter_order_no']}（{ready['c']} 封）",
+                                   order_id=0, order_no=lo["letter_order_no"], ref_id=lo["id"], ref_type="letter_order",
+                                   detail=lo["title"], created_at=lo["updated_at"]))
+        for j in query_all(conn, "SELECT * FROM letter_jobs WHERE status IN ('accepted','printing') ORDER BY id"):
+            todos.append(_todo("letter_job_active", f"信件作业进行中：{j['job_no']}（真实已印 {j['printed_count']} 封）",
+                               order_id=0, order_no=j["job_no"], ref_id=j["id"], ref_type="letter_job",
+                               detail=j["blocked_reason"], created_at=j["accepted_at"]))
+
+    elif role == "packing":
+        for lt in query_all(conn, "SELECT * FROM letters WHERE status='printed' ORDER BY id LIMIT 20"):
+            todos.append(_todo("letter_packing_due", f"待逐封扫码装封：{lt['letter_no']}",
+                               order_id=0, order_no=lt["letter_no"], ref_id=lt["id"], ref_type="letter",
+                               detail="扫码信件号与地址标签必须对应", created_at=lt["updated_at"]))
+        for lt in query_all(conn, "SELECT * FROM letters WHERE status='packing_error' ORDER BY id LIMIT 10"):
+            todos.append(_todo("letter_packing_error", f"错封退回复核：{lt['letter_no']}",
+                               order_id=0, order_no=lt["letter_no"], ref_id=lt["id"], ref_type="letter",
+                               detail="不互换客户资料，退回复核", created_at=lt["updated_at"]))
 
     return todos

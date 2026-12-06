@@ -29,6 +29,7 @@ ACCOUNTS = {
     "prepress": ("prepress", DEMO_PASSWORD),
     "workshop": ("workshop", DEMO_PASSWORD),
     "workshop2": ("workshop2", DEMO_PASSWORD),
+    "packing": ("packing", DEMO_PASSWORD),
 }
 
 

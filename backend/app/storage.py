@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,8 +35,13 @@ def save_bytes(data: bytes, original_name: str, mime: str) -> StoredFile:
         ext = ".bin"
     bucket = digest[:2]
     rel_dir = Path(bucket)
+    # 内容寻址去重会合并相同模板底图；信件模板/预览每次都要唯一文件记录，
+    # 若磁盘已存在则改用唯一键，避免“同名同字节”被误认为同一文件历史。
     rel_key = rel_dir / f"{digest}{ext}"
     abs_path = config.ATTACH_DIR / rel_key
+    if abs_path.exists():
+        rel_key = rel_dir / f"{digest}-{uuid.uuid4().hex[:8]}{ext}"
+        abs_path = config.ATTACH_DIR / rel_key
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     if not abs_path.exists():
         tmp = abs_path.with_suffix(abs_path.suffix + ".tmp")

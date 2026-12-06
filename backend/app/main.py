@@ -23,6 +23,7 @@ from .db import init_db
 from .errors import ApiError
 from .routers import auth as auth_router
 from .routers import files as files_router
+from .routers import letters as letters_router
 from .routers import orders as orders_router
 from .routers import proofs as proofs_router
 from .routers import workshop as workshop_router
@@ -78,6 +79,7 @@ app.include_router(orders_router.router)
 app.include_router(proofs_router.router)
 app.include_router(workshop_router.router)
 app.include_router(files_router.router)
+app.include_router(letters_router.router)
 
 
 # ---- 前端静态资源（生产/Docker 单端口交付） ----

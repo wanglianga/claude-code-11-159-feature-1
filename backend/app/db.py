@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_salt   TEXT NOT NULL,
     password_hash   TEXT NOT NULL,
     display_name    TEXT NOT NULL,
-    role            TEXT NOT NULL CHECK (role IN ('customer','service','prepress','workshop')),
+    role            TEXT NOT NULL CHECK (role IN ('customer','service','prepress','workshop','packing')),
     station         TEXT,
     created_at      TEXT NOT NULL
 );
@@ -76,14 +76,15 @@ CREATE INDEX IF NOT EXISTS idx_events_order ON audit_events(order_id, id);
 
 CREATE TABLE IF NOT EXISTS files (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_id         INTEGER NOT NULL REFERENCES orders(id),
+    order_id         INTEGER,                     -- 0 = 模板/信件/导出文件；NULL/0 不经外键约束
     proof_version_id INTEGER,
+    letter_id        INTEGER,
     storage_key      TEXT NOT NULL,   -- 受控目录内相对路径，服务端生成（内容寻址，可被多记录引用）
     original_name    TEXT NOT NULL,
     mime             TEXT NOT NULL,
     size_bytes       INTEGER NOT NULL,
     sha256           TEXT NOT NULL,
-    kind             TEXT NOT NULL CHECK (kind IN ('proof','preview','attachment')),
+    kind             TEXT NOT NULL CHECK (kind IN ('proof','preview','attachment','template_base','letter_preview','import_csv','packing_export')),
     uploaded_by      INTEGER REFERENCES users(id),
     created_at       TEXT NOT NULL
 );
@@ -236,6 +237,200 @@ CREATE TABLE IF NOT EXISTS work_orders (
 CREATE INDEX IF NOT EXISTS idx_wo_status ON work_orders(status, id);
 CREATE INDEX IF NOT EXISTS idx_wo_order ON work_orders(order_id, id);
 
+
+CREATE TABLE IF NOT EXISTS letter_templates (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id     INTEGER,
+    title           TEXT NOT NULL,
+    base_file_id    INTEGER NOT NULL REFERENCES files(id),
+    base_sha256     TEXT NOT NULL,
+    fields_json     TEXT NOT NULL,
+    template_hash   TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'active',
+    created_by      INTEGER REFERENCES users(id),
+    created_at      TEXT NOT NULL,
+    signed_at       TEXT,
+    signed_by       INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_lt_customer ON letter_templates(customer_id, id);
+
+CREATE TABLE IF NOT EXISTS letter_template_signoffs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id     INTEGER NOT NULL REFERENCES letter_templates(id),
+    customer_id     INTEGER NOT NULL REFERENCES users(id),
+    template_hash   TEXT NOT NULL,
+    mapping_json    TEXT NOT NULL,
+    signed_at       TEXT NOT NULL,
+    revoked_at      TEXT,
+    status          TEXT NOT NULL CHECK (status IN ('active','revoked')),
+    UNIQUE(template_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lts_template ON letter_template_signoffs(template_id);
+
+CREATE TABLE IF NOT EXISTS letter_orders (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_order_no       TEXT NOT NULL UNIQUE,       -- LPO-{id:06d}
+    customer_id           INTEGER NOT NULL REFERENCES users(id),
+    title                 TEXT NOT NULL,
+    template_id           INTEGER NOT NULL REFERENCES letter_templates(id),
+    template_signoff_id   INTEGER REFERENCES letter_template_signoffs(id),
+    mapping_json          TEXT NOT NULL DEFAULT '{}',
+    status                TEXT NOT NULL,              -- importing/signed/released/cancelled
+    dispatch_mode         TEXT NOT NULL DEFAULT 'per_letter' CHECK (dispatch_mode IN ('per_letter','batch')),
+    release_snapshot_json TEXT,
+    frozen_order_no       TEXT,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL,
+    released_at           TEXT,
+    cancelled_at          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_lpo_customer ON letter_orders(customer_id, id);
+
+CREATE TABLE IF NOT EXISTS letter_imports (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_order_id   INTEGER NOT NULL REFERENCES letter_orders(id),
+    uploaded_by       INTEGER REFERENCES users(id),
+    original_name     TEXT NOT NULL,
+    csv_file_id       INTEGER NOT NULL REFERENCES files(id),
+    csv_sha256        TEXT NOT NULL,
+    encoding          TEXT NOT NULL DEFAULT 'utf-8',
+    status            TEXT NOT NULL,                  -- validated/rejected
+    row_count         INTEGER NOT NULL DEFAULT 0,
+    errors_json       TEXT NOT NULL DEFAULT '[]',
+    warnings_json     TEXT NOT NULL DEFAULT '[]',
+    created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_li_order ON letter_imports(letter_order_id, id);
+
+CREATE TABLE IF NOT EXISTS letters (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_no       TEXT NOT NULL UNIQUE,             -- LTR-{id:06d}
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    import_id       INTEGER REFERENCES letter_imports(id),
+    row_no          INTEGER NOT NULL,                 -- CSV 稳定行号
+    values_json     TEXT NOT NULL,
+    preview_file_id INTEGER REFERENCES files(id),
+    preview_sha256  TEXT,
+    status          TEXT NOT NULL,                    -- ready/dispatch_requested/.../packed/error
+    frozen_reason   TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    UNIQUE(letter_order_id, row_no)
+);
+CREATE INDEX IF NOT EXISTS idx_letters_order ON letters(letter_order_id, id);
+CREATE INDEX IF NOT EXISTS idx_letters_status ON letters(status);
+
+CREATE TABLE IF NOT EXISTS letter_authorizations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    import_id       INTEGER NOT NULL REFERENCES letter_imports(id),
+    template_id     INTEGER NOT NULL REFERENCES letter_templates(id),
+    mapping_json    TEXT NOT NULL,
+    fields_json     TEXT NOT NULL,
+    evidence_json   TEXT NOT NULL,                    -- 逐封收件资料 + 预览摘要（新客户可读）
+    digests_json    TEXT NOT NULL,                    -- 摘要只用于绑定文件（绑定文件而非替代内容）
+    manifest_sha256 TEXT NOT NULL,
+    template_hash   TEXT NOT NULL,
+    letter_count    INTEGER NOT NULL,
+    summary_json    TEXT NOT NULL DEFAULT '{}',
+    status          TEXT NOT NULL CHECK (status IN ('active','superseded')),
+    authorized_by   INTEGER REFERENCES users(id),
+    authorized_at   TEXT NOT NULL,
+    superseded_at   TEXT,
+    superseded_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_la_order ON letter_authorizations(letter_order_id, id);
+
+CREATE TABLE IF NOT EXISTS letter_batches (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    mode            TEXT NOT NULL CHECK (mode IN ('per_letter','batch')),
+    created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS letter_jobs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_no          TEXT NOT NULL UNIQUE,             -- JOB-{id:06d}
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    authorization_id INTEGER NOT NULL REFERENCES letter_authorizations(id),
+    batch_id        INTEGER REFERENCES letter_batches(id),
+    mode            TEXT NOT NULL CHECK (mode IN ('per_letter','batch')),
+    status          TEXT NOT NULL,                    -- queued/printing/accepted/stopped/rejected/completed
+    blocked_reason  TEXT NOT NULL DEFAULT '',
+    printed_count   INTEGER NOT NULL DEFAULT 0,
+    last_printed_no TEXT,
+    last_signaled_no TEXT,
+    conflated_letters TEXT NOT NULL DEFAULT '',  -- ';' 分割的重复封号信号
+    device_sequence INTEGER NOT NULL DEFAULT 0,
+    accepted_at     TEXT,
+    started_at      TEXT,                             -- 虚拟时钟上界：开启整作业（先开机准备）
+    dispatched_at   TEXT,                             -- 虚拟时钟下界：逐封实际开始
+    finished_at     TEXT,
+    stopped_at      TEXT,
+    completed_at    TEXT,
+    stop_reason     TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lj_order ON letter_jobs(letter_order_id, id);
+CREATE INDEX IF NOT EXISTS idx_lj_status ON letter_jobs(status);
+
+CREATE TABLE IF NOT EXISTS letter_job_items (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id          INTEGER NOT NULL REFERENCES letter_jobs(id),
+    letter_id       INTEGER NOT NULL REFERENCES letters(id),
+    position        INTEGER NOT NULL,
+    status          TEXT NOT NULL,                    -- prior/queued/printing/printed/stopped/not_printed
+    stamp_index     INTEGER,                          -- 虚拟时钟下界：印刷开始时刻
+    printed_at_vt   INTEGER,
+    UNIQUE(job_id, letter_id),
+    UNIQUE(job_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_lji_job ON letter_job_items(job_id, position);
+
+CREATE TABLE IF NOT EXISTS letter_cancellations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_id       INTEGER NOT NULL REFERENCES letters(id),
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    job_id          INTEGER REFERENCES letter_jobs(id),
+    requested_by    INTEGER NOT NULL REFERENCES users(id),
+    reason          TEXT NOT NULL,
+    status          TEXT NOT NULL,                    -- pending/withdrawn/resolved
+    outcome         TEXT NOT NULL DEFAULT '',         -- withdrawn/stopped_printed/stopped_not_printed/printed_before_request
+    created_at      TEXT NOT NULL,
+    created_vt      INTEGER,
+    resolved_at     TEXT,
+    resolved_by     INTEGER REFERENCES users(id),
+    resolved_note   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_lc_letter ON letter_cancellations(letter_id, id);
+CREATE INDEX IF NOT EXISTS idx_lc_status ON letter_cancellations(status);
+
+CREATE TABLE IF NOT EXISTS letter_packing (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    letter_id       INTEGER NOT NULL REFERENCES letters(id),
+    letter_order_id INTEGER NOT NULL REFERENCES letter_orders(id),
+    packed_by       INTEGER REFERENCES users(id),
+    packed_at       TEXT,
+    scan_letter_no TEXT NOT NULL,
+    scan_address_label TEXT NOT NULL,
+    expected_address_label TEXT NOT NULL,
+    result          TEXT NOT NULL CHECK (result IN ('ok','mismatch')),
+    return_status   TEXT NOT NULL DEFAULT '',          -- pending/reverified
+    revert_at       TEXT,
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lp_order ON letter_packing(letter_order_id, id);
+
+CREATE TABLE IF NOT EXISTS letter_device_state (
+    id              INTEGER PRIMARY KEY CHECK (id=1),
+    virtual_seconds INTEGER NOT NULL DEFAULT 0,
+    last_sequence   INTEGER NOT NULL DEFAULT 0,
+    active_job_id   INTEGER,
+    last_query      TEXT NOT NULL DEFAULT '{}'
+);
+INSERT OR IGNORE INTO letter_device_state (id, virtual_seconds, last_sequence) VALUES (1, 0, 0);
+
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     key        TEXT NOT NULL,
     user_id    INTEGER NOT NULL,
@@ -248,11 +443,22 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 """
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """对早期数据库做向后兼容的结构补丁（新交付库无需执行）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(files)").fetchall()}
+    if "letter_id" not in cols:
+        try:
+            conn.execute("ALTER TABLE files ADD COLUMN letter_id INTEGER")
+        except sqlite3.OperationalError:
+            pass
+
+
 def init_db() -> None:
     config.ensure_dirs()
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
     finally:
         conn.close()
 

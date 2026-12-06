@@ -121,6 +121,33 @@ class Canvas:
         return png
 
 
+def make_letter_template_png(path: str | Path) -> bytes:
+    """生成基础信件模板底图（A4 比例 800x1131）：装饰标题/分隔线 + 供字段框落位的浅色留白区域。
+
+    底图本身不含任何收件人数据；字段名由渲染器按字段定义叠加，客户签核后才会用于逐封预览。
+    """
+    w, h = 800, 1131
+    c = Canvas(w, h, bg=(252, 251, 248))
+    ink: RGB = (31, 41, 55)
+    accent: RGB = (29, 78, 216)
+    soft: RGB = (219, 234, 254)
+    c.rect(0, 0, w, 210, accent)
+    c.text(56, 64, "THANK YOU", 6, (255, 255, 255))
+    c.text(56, 140, "STARSHINE TECH GIFT LETTER", 2, soft)
+    c.rect(56, 246, 680, 4, accent)
+    c.text(56, 268, "DEAR", 3, ink)
+    # 字段区域浅色底板（视觉提示字段框落位）
+    c.rect(84, 292, 632, 96, (244, 247, 252))
+    c.rect(84, 602, 632, 186, (244, 247, 252))
+    c.rect(84, 812, 632, 126, (244, 247, 252))
+    c.rect(84, 952, 308, 62, (244, 247, 252))
+    c.rect(424, 952, 260, 62, (244, 247, 252))
+    c.rect(56, 1040, 680, 2, (203, 213, 225))
+    c.text(56, 1064, "THANK YOU FOR YOUR TRUST", 2, ink)
+    c.text(56, 1092, "PERSONALIZED LETTER - BASE TEMPLATE", 2, (107, 114, 128))
+    return c.save_png(path)
+
+
 def make_proof_png(
     path: str | Path,
     *,

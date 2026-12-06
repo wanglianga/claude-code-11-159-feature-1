@@ -30,7 +30,7 @@ WORKDIR /app/backend
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 后端代码
+# 后端代码（含 assets/fonts/Noto Sans SC，用于信件预览中文渲染；Pillow wheel 已含 libjpeg/zlib）
 COPY backend/ ./
 
 # 前端构建产物（config 默认推断 /app/frontend/dist，这里显式指定）

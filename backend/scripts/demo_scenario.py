@@ -438,7 +438,7 @@ def main() -> int:
         print("健康检查：", health.json())
         for u in ("customer", "customer2", "service", "prepress", "workshop", "workshop2"):
             cli.login(u)
-        print("六个演示账号登录完成")
+        print("六个演示账号登录完成（另有装封 packing，见 letters_scenario.py）")
 
         s1 = run_serial(cli)
         s2 = run_parallel(cli)

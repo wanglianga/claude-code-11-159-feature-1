@@ -81,3 +81,45 @@ class CancelHandleIn(BaseModel):
 
 class ChangeRejectIn(BaseModel):
     note: str = Field(default="", max_length=500)
+
+
+# ---- 个性化信件 ----
+
+class LetterSignTemplateIn(BaseModel):
+    mapping: dict[str, str] = Field(min_length=1, max_length=40)
+    letter_title: str = Field(default="", max_length=120)
+
+
+class LetterReleaseIn(BaseModel):
+    confirm_letter_nos: list[str] = Field(min_length=1, max_length=5000)
+    manifest_sha256: str = Field(min_length=32, max_length=128)
+    dispatch_mode: str = Field(default="per_letter", pattern="^(per_letter|batch)$")
+
+
+class LetterUpdateIn(BaseModel):
+    values: dict[str, str] = Field(min_length=1, max_length=12)
+    reason: str = Field(min_length=2, max_length=300)
+
+
+class LetterCancelIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=300)
+
+
+class LetterPackingScanIn(BaseModel):
+    scan_letter_no: str = Field(min_length=1, max_length=40)
+    scan_address_label: str = Field(min_length=1, max_length=500)
+
+
+class LetterPackingReviewIn(BaseModel):
+    decision: str = Field(pattern="^(reverify|hold)$")
+    note: str = Field(default="", max_length=300)
+
+
+class LetterPrintIn(BaseModel):
+    count: int = Field(default=1, ge=1, le=20)
+    jam_at_position: int | None = Field(default=None, ge=1, le=20)
+
+
+class LetterRecoverIn(BaseModel):
+    action: str = Field(pattern="^(verify|reprint_unprinted|reprint_all)$")
+    expected_printed_nos: list[str] = Field(default_factory=list, max_length=5000)

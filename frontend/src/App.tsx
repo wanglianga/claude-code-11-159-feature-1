@@ -7,9 +7,10 @@ import CustomerPage from './pages/CustomerPage'
 import ServicePage from './pages/ServicePage'
 import PrepressPage from './pages/PrepressPage'
 import WorkshopPage from './pages/WorkshopPage'
+import LettersPage from './pages/LettersPage'
 
 const AVATAR_COLORS: Record<string, string> = {
-  customer: '#2563eb', service: '#7c3aed', prepress: '#0d9488', workshop: '#d97706',
+  customer: '#2563eb', service: '#7c3aed', prepress: '#0d9488', workshop: '#d97706', packing: '#15803d',
 }
 
 function TopBar() {
@@ -89,16 +90,40 @@ function TopBar() {
 
 export default function App() {
   const { user } = useApp()
+  const [lettersOnly, setLettersOnly] = useState(false)
+  useEffect(() => {
+    const handler = () => setLettersOnly(true)
+    window.addEventListener('printshop:open-letters', handler)
+    return () => window.removeEventListener('printshop:open-letters', handler)
+  }, [])
+  useEffect(() => { setLettersOnly(false) }, [user?.id])
   return (
     <div className="shell">
       <TopBar />
       {!user ? <LoginPage /> : (
         <main className="workspace">
+          {(user.role === 'customer' || user.role === 'prepress' || user.role === 'workshop') && (
+            <div className="workspace-tabs">
+              <button className={`btn btn-sm ${lettersOnly ? '' : 'btn-primary'}`} onClick={() => setLettersOnly(false)}>
+                {user.role === 'customer' ? '📋 印刷订单' : user.role === 'prepress' ? '🎨 校样审核台' : '🏭 车间领单页'}
+              </button>
+              <button className={`btn btn-sm ${lettersOnly ? 'btn-primary' : ''}`} onClick={() => setLettersOnly(true)}>✉️ 个性化信件</button>
+            </div>
+          )}
           {/* key 绑定用户 id：顶栏切换演示身份（含同角色换账号）时整页重新加载对应数据与权限 */}
-          {user.role === 'customer' && <CustomerPage key={`cust-${user.id}`} />}
+          {user.role === 'customer' && (lettersOnly
+            ? <LettersPage key={`letters-${user.id}`} />
+            : <CustomerPage key={`cust-${user.id}`} />)}
           {user.role === 'service' && <ServicePage key={`svc-${user.id}`} />}
-          {user.role === 'prepress' && <PrepressPage key={`pp-${user.id}`} />}
-          {user.role === 'workshop' && <WorkshopPage key={`ws-${user.id}`} />}
+          {user.role === 'prepress' && (lettersOnly
+            ? <LettersPage key={`letters-${user.id}`} />
+            : <PrepressPage key={`pp-${user.id}`} />)}
+          {user.role === 'workshop' && (lettersOnly
+            ? <LettersPage key={`letters-${user.id}`} />
+            : <WorkshopPage key={`ws-${user.id}`} />)}
+          {user.role === 'packing' && (lettersOnly
+            ? <LettersPage key={`letters-${user.id}`} />
+            : <WorkshopPage key={`ws-${user.id}`} />)}
         </main>
       )}
       <ToastStack />

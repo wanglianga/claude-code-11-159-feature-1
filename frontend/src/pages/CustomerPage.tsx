@@ -233,6 +233,8 @@ export default function CustomerPage() {
           <div className="card stat-card"><div className="label">已放行 / 生产中</div><div className="value" style={{ color: 'var(--green)' }}>{stats.producing}</div><div className="sub">生产许可一次性领取</div></div>
         </div>
 
+        <LetterEntryCard />
+
         <div className="card">
           {loading ? <Loading /> : error ? <ErrorBox message={error} onRetry={loadList} /> : orders.length === 0 ? (
             <Empty icon="🧾" title="还没有订单" hint="点击右上角“新建印刷订单”开始" />
@@ -462,6 +464,33 @@ function CreateOrderModal({ open, onClose, busy, title, setTitle, spec, setSpec,
       </div>
       <SpecFields value={spec} onChange={setSpec} />
     </Modal>
+  )
+}
+
+function LetterEntryCard() {
+  const { toast } = useApp()
+  const [rows, setRows] = useState<import('../types').LetterOrder[] | null>(null)
+  useEffect(() => {
+    api.get<{ letter_orders: import('../types').LetterOrder[] }>('/api/letters/orders')
+      .then((d) => setRows(d.letter_orders)).catch(() => setRows([]))
+  }, [])
+  if (!rows || rows.length === 0) return null
+  return (
+    <div className="card card-pad" style={{ marginBottom: 16 }}>
+      <div className="flex justify-between items-center wrap gap-8">
+        <div>
+          <div className="card-title">✉️ 个性化信件订单</div>
+          <div className="small muted">基础已签核模板 + 收件资料逐封清单；同名不合并、逐封唯一信件号与预览。</div>
+        </div>
+        <button className="btn" onClick={() => {
+          window.dispatchEvent(new CustomEvent('printshop:open-letters'))
+          toast('info', '已切换到个性化信件工作区')
+        }}>打开个性化信件工作区 →</button>
+      </div>
+      <div className="small muted mt-8">
+        {rows.map((o) => `${o.letter_order_no}（${o.letter_count} 封·${o.status === 'released' ? '已放行' : o.status}）`).join(' · ')}
+      </div>
+    </div>
   )
 }
 
